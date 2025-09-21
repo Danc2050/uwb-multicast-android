@@ -14,7 +14,14 @@ import android.ranging.uwb.UwbComplexChannel
 import android.ranging.uwb.UwbRangingParams
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,7 +30,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -80,7 +90,7 @@ private val sessionConfig = SessionConfig.Builder()
     .setAngleOfArrivalNeeded(true) // optional: if you need the azimuth (unreliable in my experience)
     .build()
 
-private val rangingPreference =
+val rangingPreference =
     RangingPreference.Builder(RangingPreference.DEVICE_ROLE_INITIATOR, rawInitiatorRangingConfig)
         .setSessionConfig(sessionConfig)
         .build()
@@ -125,7 +135,7 @@ private fun createRangingSession(
     )
 }
 
-private class PositionTracker {
+class PositionTracker(private val onPositionUpdate: (Double, Double) -> Unit = { _, _ -> }) {
     val distancesMeters = MutableList(uwbAnchors.size) { Double.NaN }
 
     var tagPositionXYMeters by mutableStateOf(Pair(Double.NaN, Double.NaN))
@@ -141,7 +151,12 @@ private class PositionTracker {
             AnchorSample(anchor.xMeters, anchor.yMeters, anchorDistanceMeters)
         }
 
-        tagPositionXYMeters = estimateTagPosition(anchorSamples)
+        val newPosition = estimateTagPosition(anchorSamples)
+        tagPositionXYMeters = newPosition
+        
+        if (!newPosition.first.isNaN() && !newPosition.second.isNaN()) {
+            onPositionUpdate(newPosition.first, newPosition.second)
+        }
     }
 }
 
@@ -169,5 +184,140 @@ fun EstimateUwbLocation(rangingManager: RangingManager) {
                 positionTracker.tagPositionXYMeters.second
             )
         )
+    }
+}
+
+@Composable
+fun EstimateUwbLocationWithService(uwbService: UwbForegroundService) {
+    val statusMessage by uwbService.statusMessage
+    val anchorDistances = uwbService.anchorDistances
+    val currentPosition by uwbService.currentPosition
+
+    Column(
+        modifier = Modifier.padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // Status Card
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFFE3F2FD))
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = "UWB Status",
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF1976D2)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(text = statusMessage)
+            }
+        }
+
+        // Anchor Distances Card
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFFF3E5F5))
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = "Anchor Distances",
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF7B1FA2)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                anchorDistances.forEachIndexed { index, distance ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(text = "Anchor $index:")
+                        Text(
+                            text = if (distance.isNaN()) "N/A" else "%.2f m".format(distance),
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            }
+        }
+
+        // Position Card
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F5E8))
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = "Estimated Position",
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF2E7D32)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                if (!currentPosition.first.isNaN() && !currentPosition.second.isNaN()) {
+                    Text(
+                        text = "X: %.2f m, Y: %.2f m".format(
+                            currentPosition.first,
+                            currentPosition.second
+                        )
+                    )
+                } else {
+                    Text(text = "Position not available")
+                }
+            }
+        }
+
+        // Service Control
+        ServiceControlPanel(
+            onStartService = { /* Service is already running */ },
+            onStopService = { /* Will be handled by parent */ },
+            isRunning = true
+        )
+    }
+}
+
+@Composable
+fun ServiceControlPanel(
+    onStartService: () -> Unit,
+    onStopService: () -> Unit,
+    isRunning: Boolean
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF3E0))
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "Service Control",
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFFE65100)
+            )
+            Spacer(modifier = Modifier.width(16.dp))
+            
+            if (isRunning) {
+                Text(
+                    text = "Foreground service is running",
+                    color = Color(0xFF4CAF50),
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "Check your notification panel for live updates",
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+            } else {
+                Button(
+                    onClick = onStartService,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Start UWB Ranging Service")
+                }
+                Text(
+                    text = "This will start a foreground service with notifications",
+                    modifier = Modifier.padding(top = 8.dp),
+                    color = Color.Gray
+                )
+            }
+        }
     }
 }
